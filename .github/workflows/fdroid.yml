@@ -47,23 +47,9 @@ jobs:
 
       - name: Download latest APK from video-player
         run: |
-          # Releases carry one APK per CPU, the F-Droid repo uses the universal one.
-          # v1.0.5+ names it "-universal.apk", older releases used plain "com.mounsokdara.video_player.apk".
-          # Use the /releases/latest/download redirect: no GitHub API call, so no unauthenticated rate limit (403).
-          BASE="https://github.com/mounsokdara/video-player/releases/latest/download"
-          OUT="fdroid/repo/com.mounsokdara.video_player.apk"
-          for NAME in com.mounsokdara.video_player-universal.apk com.mounsokdara.video_player.apk; do
-            echo "Trying: $BASE/$NAME"
-            if curl -fL --retry 3 --retry-delay 5 -o "$OUT" "$BASE/$NAME"; then
-              echo "Downloaded $NAME"
-              FOUND=1
-              break
-            fi
-          done
-          if [ -z "$FOUND" ]; then
-            echo "::error::No universal APK found in latest release of mounsokdara/video-player"
-            exit 1
-          fi
+          latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/mounsokdara/video-player/releases/latest)
+          tag=${latest##*/}
+          curl -fL --retry 3 --retry-delay 5 -o fdroid/repo/com.mounsokdara.video_player.apk "https://github.com/mounsokdara/video-player/releases/download/$tag/Video_Player_${tag#v}_universal_b-Github.apk"
           ls -lh fdroid/repo/
 
       - name: Verify APK signer matches AllowedAPKSigningKeys
