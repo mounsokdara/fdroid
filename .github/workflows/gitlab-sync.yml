@@ -1,0 +1,46 @@
+name: Sync recipe to GitLab
+
+on:
+  repository_dispatch:
+    types: [app-released]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - fdroid/metadata/com.mounsokdara.video_player.yml
+      - scripts/sync_gitlab.py
+      - .github/workflows/gitlab-sync.yml
+  schedule:
+    - cron: "30 3 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fdroid-repo
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Update recipe and push to GitLab
+        env:
+          gitlab_token: ${{ secrets.gitlab_token }}
+          release_tag: ${{ github.event.client_payload.tag }}
+        run: python3 scripts/sync_gitlab.py
+      - name: Save updated recipe
+        run: |
+          git config user.name mounsokdara
+          git config user.email mounsokdara@gmail.com
+          git add fdroid/metadata
+          if ! git diff --staged --quiet; then
+            git commit -m "Update F-Droid recipe"
+            git pull --rebase origin main
+            git push
+          fi

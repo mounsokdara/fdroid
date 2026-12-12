@@ -68,13 +68,14 @@ jobs:
 
       - name: Commit and push changes
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name mounsokdara
+          git config user.email mounsokdara@gmail.com
           git add fdroid/repo fdroid/metadata
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else
             git commit -m "Automated F-Droid repo update"
+            git pull --rebase origin main
             git push
           fi
 
