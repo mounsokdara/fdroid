@@ -1,7 +1,7 @@
 Categories:
   - Local Media Player
 License: GPL-3.0-or-later
-AuthorName: Moun Sokdara
+AuthorName: Dara Sok Moun
 SourceCode: https://github.com/mounsokdara/video-player
 IssueTracker: https://github.com/mounsokdara/video-player/issues
 Changelog: https://github.com/mounsokdara/video-player/releases
@@ -10,14 +10,12 @@ AutoName: Video Player
 
 RepoType: git
 Repo: https://github.com/mounsokdara/video-player.git
-Binaries: 
-  https://github.com/mounsokdara/video-player/releases/download/v%v/com.mounsokdara.video_player_%c.apk
 
 Builds:
-  - versionName: 1.0.5
-    versionCode: 141
-    commit: 7084780260dc3d4c818db140a046fe779cda54af
-    output: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+  - versionName: 1.0.6
+    versionCode: 151
+    commit: 08bded2657dc81b9673f1fb4561dafa2ecef81b8
+    output: build/app/outputs/flutter-apk/app-armeabi-v7a-fdroid-release.apk
     srclibs:
       - flutter@stable
     prebuild:
@@ -33,14 +31,15 @@ Builds:
     build:
       - export PUB_CACHE=$(pwd)/.pub-cache
       - bash scripts/patch-jni-build-id.sh
-      - $$flutter$$/bin/flutter build apk --release --split-per-abi --target-platform
-        android-arm --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut -d+
-        -f1 version.txt)
+      - $$flutter$$/bin/flutter build apk --release --flavor fdroid --split-per-abi
+        --target-platform android-arm --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut
+        -d+ -f1 version.txt) --dart-define=APP_BUILD=$(cut -d+ -f2 version.txt | tr
+        -d '[:space:]')
 
-  - versionName: 1.0.5
-    versionCode: 142
-    commit: 7084780260dc3d4c818db140a046fe779cda54af
-    output: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+  - versionName: 1.0.6
+    versionCode: 152
+    commit: 08bded2657dc81b9673f1fb4561dafa2ecef81b8
+    output: build/app/outputs/flutter-apk/app-arm64-v8a-fdroid-release.apk
     srclibs:
       - flutter@stable
     prebuild:
@@ -56,14 +55,15 @@ Builds:
     build:
       - export PUB_CACHE=$(pwd)/.pub-cache
       - bash scripts/patch-jni-build-id.sh
-      - $$flutter$$/bin/flutter build apk --release --split-per-abi --target-platform
-        android-arm64 --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut -d+
-        -f1 version.txt)
+      - $$flutter$$/bin/flutter build apk --release --flavor fdroid --split-per-abi
+        --target-platform android-arm64 --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut
+        -d+ -f1 version.txt) --dart-define=APP_BUILD=$(cut -d+ -f2 version.txt | tr
+        -d '[:space:]')
 
-  - versionName: 1.0.5
-    versionCode: 143
-    commit: 7084780260dc3d4c818db140a046fe779cda54af
-    output: build/app/outputs/flutter-apk/app-x86_64-release.apk
+  - versionName: 1.0.6
+    versionCode: 153
+    commit: 08bded2657dc81b9673f1fb4561dafa2ecef81b8
+    output: build/app/outputs/flutter-apk/app-x86_64-fdroid-release.apk
     srclibs:
       - flutter@stable
     prebuild:
@@ -79,11 +79,10 @@ Builds:
     build:
       - export PUB_CACHE=$(pwd)/.pub-cache
       - bash scripts/patch-jni-build-id.sh
-      - $$flutter$$/bin/flutter build apk --release --split-per-abi --target-platform
-        android-x64 --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut -d+
-        -f1 version.txt)
-
-AllowedAPKSigningKeys: fd5c65cc4aba8e32aea3182b5ab8ebc4c0b52e9f0861a8dfca721d02c71b7db6
+      - $$flutter$$/bin/flutter build apk --release --flavor fdroid --split-per-abi
+        --target-platform android-x64 --dart-define=FDROID=true --dart-define=APP_VERSION=$(cut
+        -d+ -f1 version.txt) --dart-define=APP_BUILD=$(cut -d+ -f2 version.txt | tr
+        -d '[:space:]')
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
@@ -92,5 +91,5 @@ VercodeOperation:
   - '%c * 10 + 2'
   - '%c * 10 + 3'
 UpdateCheckData: version.txt|\+(\d+)|.|(.+)\+
-CurrentVersion: 1.0.5
-CurrentVersionCode: 143
+CurrentVersion: 1.0.6
+CurrentVersionCode: 153
