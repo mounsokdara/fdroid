@@ -117,7 +117,7 @@ Builds:
         -d '[:space:]')
     ndk: 28.2.13676358
 
-AllowedAPKSigningKeys: fd5c65cc4aba8e32aea3182b5ab8ebc4c0b52e9f0861a8dfca721d02c71b7db6
+AllowedAPKSigningKeys: 095efcfdfbdf7eb6b1ddb3cdad55984b27fe4eb704741d95a1a18ed8a5483c4a
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
