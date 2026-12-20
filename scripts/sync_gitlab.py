@@ -83,6 +83,18 @@ def latest_release():
     return version_name, int(build_number), commit
 
 
+def validate_recipe_yaml(recipe):
+    """Never push metadata that doesn't even parse as well-formed YAML."""
+    try:
+        import yaml
+        parsed = yaml.safe_load(recipe)
+    except Exception as error:
+        fail(f"generated recipe is not valid YAML: {error}")
+    if not isinstance(parsed, dict) or "Builds" not in parsed or "AllowedAPKSigningKeys" not in parsed:
+        fail("generated recipe is missing required top-level fields (Builds / AllowedAPKSigningKeys)")
+    return parsed
+
+
 def sha512_of(path):
     import hashlib
     h = hashlib.sha512()
@@ -184,6 +196,7 @@ def head_commit():
 
 
 def push_recipe(recipe, version_name, branch="master", message=None, start_branch=None):
+    validate_recipe_yaml(recipe)
     # When creating a brand-new branch, the file we're about to touch already
     # exists on start_branch (that's what the new branch is forked from), so
     # existence must be checked there, not on the not-yet-created branch name.

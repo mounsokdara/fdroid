@@ -39,6 +39,8 @@ jobs:
         run: |
           sdk="$ANDROID_HOME/build-tools"
           echo "$(ls -d "$sdk"/*/ | sort -V | tail -1)" >> "$GITHUB_PATH"
+      - name: Install pyyaml
+        run: pip install --quiet pyyaml
       - name: Check SHA-512 and signing key, push test branch
         id: verify
         env:
@@ -101,6 +103,8 @@ jobs:
         with:
           name: verified-recipe
           path: /tmp
+      - name: Install pyyaml
+        run: pip install --quiet pyyaml
       - name: Push verified recipe to master
         id: apply
         env:
