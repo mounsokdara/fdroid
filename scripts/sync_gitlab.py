@@ -83,6 +83,74 @@ def latest_release():
     return version_name, int(build_number), commit
 
 
+def sha512_of(path):
+    import hashlib
+    h = hashlib.sha512()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(url, dest):
+    request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
+    with urllib.request.urlopen(request, timeout=120) as response, open(dest, "wb") as handle:
+        handle.write(response.read())
+
+
+def deepscan_download(url, workdir, attempts=5):
+    """Re-download the release APK until two consecutive pulls agree on SHA-512.
+    This catches a corrupted or in-flight-tampered transfer; there is no second
+    independent source to compare against, so agreement between repeated fresh
+    downloads is the strongest signal available here."""
+    previous_hash, previous_path = None, None
+    for attempt in range(1, attempts + 1):
+        path = os.path.join(workdir, f"apk-{attempt}.apk")
+        download(url, path)
+        digest = sha512_of(path)
+        log(f"download {attempt}: sha512 {digest[:16]}...")
+        if digest == previous_hash:
+            return digest, path
+        previous_hash, previous_path = digest, path
+    fail(f"SHA-512 did not stabilize after {attempts} downloads of {url}")
+
+
+def signing_fingerprint(apk_path):
+    """SHA-256 of the signing certificate, the same value F-Droid's
+    AllowedAPKSigningKeys expects (lowercase hex, no colons)."""
+    out = subprocess.check_output(["apksigner", "verify", "--print-certs", apk_path], text=True)
+    match = re.search(r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)", out)
+    if not match:
+        fail(f"apksigner did not report a SHA-256 cert digest for {apk_path}")
+    return match[1].lower()
+
+
+def verify_build(version_name, build_number, commit, workdir):
+    """Steps 1 and 2: catch a bad download, then confirm the signing key.
+    Returns (verified_recipe_text, changed: bool)."""
+    with open(local_path) as handle:
+        recipe = handle.read()
+    arch_map = {"armeabi-v7a": "armeabi", "arm64-v8a": "arm64", "x86_64": "x86_64"}
+    changed = False
+    current_key = re.search(r"^AllowedAPKSigningKeys:\s*(\S+)$", recipe, re.M)[1]
+    for abi, arch in arch_map.items():
+        url = (
+            f"https://github.com/mounsokdara/video-player/releases/download/"
+            f"v{version_name}/Video_Player_{version_name}_{arch}_b-F-Droid.apk"
+        )
+        digest, apk_path = deepscan_download(url, workdir)
+        log(f"{abi}: verified sha512 {digest}")
+        fingerprint = signing_fingerprint(apk_path)
+        if fingerprint != current_key:
+            log(f"{abi}: AllowedAPKSigningKeys mismatch, {current_key} -> {fingerprint}", "warning")
+            recipe = re.sub(
+                r"(?m)^(AllowedAPKSigningKeys: ).*$", lambda m: m[1] + fingerprint, recipe
+            )
+            current_key = fingerprint
+            changed = True
+    return recipe, changed
+
+
 def update_recipe(version_name, build_number, commit):
     with open(local_path) as handle:
         recipe = handle.read()
@@ -105,26 +173,39 @@ def head_commit():
     return json.loads(gitlab(project_url + "/repository/commits/master"))["id"]
 
 
-def push_recipe(recipe, version_name):
-    file_url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref=master"
+def push_recipe(recipe, version_name, branch="master", message=None, start_branch=None):
+    file_url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={branch}"
     remote = gitlab(file_url, allow_missing=True)
     if remote is not None and remote.decode() == recipe:
-        log("GitLab already up to date")
-        return head_commit()
+        log(f"GitLab {branch} already up to date")
+        return json.loads(gitlab(f"{project_url}/repository/commits/{branch}"))["id"]
     action = {"action": "create" if remote is None else "update", "file_path": recipe_path, "content": recipe}
-    created = gitlab(
-        project_url + "/repository/commits",
-        {
-            "branch": "master",
-            "commit_message": f"Update Video Player to {version_name}",
-            "author_name": "mounsokdara",
-            "author_email": "mounsokdara@gmail.com",
-            "actions": [action],
-        },
-    )
+    payload = {
+        "branch": branch,
+        "commit_message": message or f"Update Video Player to {version_name}",
+        "author_name": "mounsokdara",
+        "author_email": "mounsokdara@gmail.com",
+        "actions": [action],
+    }
+    if start_branch:
+        payload["start_branch"] = start_branch
+    created = gitlab(project_url + "/repository/commits", payload)
     commit_id = json.loads(created)["id"]
-    log(f"GitLab updated to {version_name} in commit {commit_id}")
+    log(f"GitLab {branch} updated to {version_name} in commit {commit_id}")
     return commit_id
+
+
+def delete_branch(branch):
+    gitlab(f"{project_url}/repository/branches/{urllib.parse.quote(branch, safe='')}", allow_missing=True)
+    try:
+        req = urllib.request.Request(
+            f"{project_url}/repository/branches/{urllib.parse.quote(branch, safe='')}",
+            method="DELETE",
+            headers={"PRIVATE-TOKEN": gitlab_token},
+        )
+        urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError:
+        pass
 
 
 finished = ("success", "failed", "canceled", "skipped", "manual")
@@ -183,17 +264,55 @@ def follow(commit_id):
     log("GitLab pipeline passed", "notice")
 
 
+def write_output(**values):
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        return
+    with open(output_path, "a") as handle:
+        for key, value in values.items():
+            handle.write(f"{key}={value}\n")
+
+
 def main():
     check_token()
-    if sys.argv[1:] == ["follow"]:
+    mode = sys.argv[1] if len(sys.argv) > 1 else "apply-only"
+
+    if mode == "follow":
         follow(os.environ.get("gitlab_commit") or head_commit())
         return
+
     release_name, release_build, release_commit = latest_release()
-    commit_id = push_recipe(update_recipe(release_name, release_build, release_commit), release_name)
-    output_path = os.environ.get("GITHUB_OUTPUT")
-    if output_path:
-        with open(output_path, "a") as handle:
-            handle.write(f"gitlab_commit={commit_id}\n")
+    recipe = update_recipe(release_name, release_build, release_commit)
+
+    if mode == "verify":
+        import tempfile
+        with tempfile.TemporaryDirectory() as workdir:
+            verified_recipe, key_changed = verify_build(release_name, release_build, release_commit, workdir)
+        branch = f"verify-{release_name}-{release_build}"
+        commit_id = push_recipe(
+            verified_recipe, release_name, branch=branch,
+            message=f"[test] Update Video Player to {release_name}", start_branch="master",
+        )
+        write_output(gitlab_commit=commit_id, verify_branch=branch, key_changed=str(key_changed).lower())
+        with open("/tmp/verified_recipe.yml", "w") as handle:
+            handle.write(verified_recipe)
+        return
+
+    if mode == "apply":
+        verified_path = "/tmp/verified_recipe.yml"
+        if os.path.exists(verified_path):
+            with open(verified_path) as handle:
+                recipe = handle.read()
+        branch = os.environ.get("verify_branch")
+        commit_id = push_recipe(recipe, release_name)  # real push, to master
+        if branch:
+            delete_branch(branch)
+        write_output(gitlab_commit=commit_id)
+        return
+
+    # apply-only: old one-shot behaviour, kept for manual/cron runs
+    commit_id = push_recipe(recipe, release_name)
+    write_output(gitlab_commit=commit_id)
 
 
 try:

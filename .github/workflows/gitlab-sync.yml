@@ -21,26 +21,80 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync:
+  # Step 1 + 2: re-download the release APK until its SHA-512 stabilizes
+  # (deepscan), check AllowedAPKSigningKeys against the real cert, correct
+  # whichever is wrong, and push the result to a throwaway GitLab branch.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      gitlab_commit: ${{ steps.verify.outputs.gitlab_commit }}
+      verify_branch: ${{ steps.verify.outputs.verify_branch }}
+      key_changed: ${{ steps.verify.outputs.key_changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install apksigner
+        run: |
+          sdk="$ANDROID_HOME/build-tools"
+          echo "$(ls -d "$sdk"/*/ | sort -V | tail -1)" >> "$GITHUB_PATH"
+      - name: Check SHA-512 and signing key, push test branch
+        id: verify
+        env:
+          gitlab_token: ${{ secrets.gitlab_token }}
+          release_tag: ${{ github.event.client_payload.tag }}
+        run: python3 -u scripts/sync_gitlab.py verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-recipe
+          path: /tmp/verified_recipe.yml
+          retention-days: 1
+
+  # Step 3: run the real GitLab build pipeline against the test branch first
+  # and stream its logs here, without touching master yet.
+  test-pipeline:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Show GitLab test-branch pipeline logs
+        env:
+          gitlab_token: ${{ secrets.gitlab_token }}
+          gitlab_commit: ${{ needs.verify.outputs.gitlab_commit }}
+        run: python3 -u scripts/sync_gitlab.py follow
+
+  # Step 4: only if the test branch's build passed, apply the same
+  # (verified, corrected) recipe to master for real and watch that build too.
+  apply:
+    needs: [verify, test-pipeline]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      gitlab_commit: ${{ steps.push.outputs.gitlab_commit }}
+      gitlab_commit: ${{ steps.apply.outputs.gitlab_commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-      - name: Update recipe and push to GitLab
-        id: push
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-recipe
+          path: /tmp
+      - name: Push verified recipe to master
+        id: apply
         env:
           gitlab_token: ${{ secrets.gitlab_token }}
-          release_tag: ${{ github.event.client_payload.tag }}
-        run: python3 -u scripts/sync_gitlab.py
-      - name: Save updated recipe
+          verify_branch: ${{ needs.verify.outputs.verify_branch }}
+        run: python3 -u scripts/sync_gitlab.py apply
+      - name: Save updated recipe in this repo too
         run: |
           git config user.name mounsokdara
           git config user.email mounsokdara@gmail.com
+          cp /tmp/verified_recipe.yml fdroid/metadata/com.mounsokdara.video_player.yml
           git add fdroid/metadata
           if ! git diff --staged --quiet; then
             git commit -m "Update F-Droid recipe"
@@ -48,16 +102,16 @@ jobs:
             git push
           fi
 
-  pipeline:
-    needs: sync
+  release-pipeline:
+    needs: apply
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Show GitLab pipeline logs
+      - name: Show GitLab master pipeline logs
         env:
           gitlab_token: ${{ secrets.gitlab_token }}
-          gitlab_commit: ${{ needs.sync.outputs.gitlab_commit }}
+          gitlab_commit: ${{ needs.apply.outputs.gitlab_commit }}
         run: python3 -u scripts/sync_gitlab.py follow
