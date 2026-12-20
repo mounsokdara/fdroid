@@ -184,12 +184,20 @@ def head_commit():
 
 
 def push_recipe(recipe, version_name, branch="master", message=None, start_branch=None):
-    file_url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={branch}"
-    remote = gitlab(file_url, allow_missing=True)
-    if remote is not None and remote.decode() == recipe:
+    def raw_file(ref):
+        url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={urllib.parse.quote(ref, safe='')}"
+        return gitlab(url, allow_missing=True)
+
+    remote = raw_file(branch)
+    branch_exists = remote is not None
+    if branch_exists and remote.decode() == recipe:
         log(f"GitLab {branch} already up to date")
         return json.loads(gitlab(f"{project_url}/repository/commits/{branch}"))["id"]
-    action = {"action": "create" if remote is None else "update", "file_path": recipe_path, "content": recipe}
+    base = remote
+    if not branch_exists and start_branch:
+        # A new branch starts from start_branch, so the file state to change is that branch's, not the missing one's
+        base = raw_file(start_branch)
+    action = {"action": "create" if base is None else "update", "file_path": recipe_path, "content": recipe}
     payload = {
         "branch": branch,
         "commit_message": message or f"Update Video Player to {version_name}",
@@ -197,7 +205,7 @@ def push_recipe(recipe, version_name, branch="master", message=None, start_branc
         "author_email": "mounsokdara@gmail.com",
         "actions": [action],
     }
-    if start_branch:
+    if start_branch and not branch_exists:
         payload["start_branch"] = start_branch
     created = gitlab(project_url + "/repository/commits", payload)
     commit_id = json.loads(created)["id"]
