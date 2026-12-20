@@ -184,20 +184,12 @@ def head_commit():
 
 
 def push_recipe(recipe, version_name, branch="master", message=None, start_branch=None):
-    def raw_file(ref):
-        url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={urllib.parse.quote(ref, safe='')}"
-        return gitlab(url, allow_missing=True)
-
-    remote = raw_file(branch)
-    branch_exists = remote is not None
-    if branch_exists and remote.decode() == recipe:
+    file_url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={branch}"
+    remote = gitlab(file_url, allow_missing=True)
+    if remote is not None and remote.decode() == recipe:
         log(f"GitLab {branch} already up to date")
         return json.loads(gitlab(f"{project_url}/repository/commits/{branch}"))["id"]
-    base = remote
-    if not branch_exists and start_branch:
-        # A new branch starts from start_branch, so the file state to change is that branch's, not the missing one's
-        base = raw_file(start_branch)
-    action = {"action": "create" if base is None else "update", "file_path": recipe_path, "content": recipe}
+    action = {"action": "create" if remote is None else "update", "file_path": recipe_path, "content": recipe}
     payload = {
         "branch": branch,
         "commit_message": message or f"Update Video Player to {version_name}",
@@ -205,7 +197,7 @@ def push_recipe(recipe, version_name, branch="master", message=None, start_branc
         "author_email": "mounsokdara@gmail.com",
         "actions": [action],
     }
-    if start_branch and not branch_exists:
+    if start_branch:
         payload["start_branch"] = start_branch
     created = gitlab(project_url + "/repository/commits", payload)
     commit_id = json.loads(created)["id"]
@@ -214,16 +206,15 @@ def push_recipe(recipe, version_name, branch="master", message=None, start_branc
 
 
 def delete_branch(branch):
-    gitlab(f"{project_url}/repository/branches/{urllib.parse.quote(branch, safe='')}", allow_missing=True)
+    """Best-effort delete; fine if the branch doesn't exist."""
+    url = f"{project_url}/repository/branches/{urllib.parse.quote(branch, safe='')}"
     try:
-        req = urllib.request.Request(
-            f"{project_url}/repository/branches/{urllib.parse.quote(branch, safe='')}",
-            method="DELETE",
-            headers={"PRIVATE-TOKEN": gitlab_token},
-        )
+        req = urllib.request.Request(url, method="DELETE", headers={"PRIVATE-TOKEN": gitlab_token})
         urllib.request.urlopen(req, timeout=30)
-    except urllib.error.HTTPError:
-        pass
+        log(f"deleted leftover branch {branch}")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            log(f"could not delete branch {branch} (HTTP {error.code}), continuing anyway", "warning")
 
 
 finished = ("success", "failed", "canceled", "skipped", "manual")
@@ -307,6 +298,7 @@ def main():
         with tempfile.TemporaryDirectory() as workdir:
             verified_recipe, key_changed = verify_build(release_name, release_build, release_commit, workdir)
         branch = f"verify-{release_name}-{release_build}"
+        delete_branch(branch)  # clear any leftover branch from a prior, non-completed run
         commit_id = push_recipe(
             verified_recipe, release_name, branch=branch,
             message=f"[test] Update Video Player to {release_name}", start_branch="master",
