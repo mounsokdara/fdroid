@@ -1,4 +1,4 @@
-# Signing keys and secrets - never commit these
+# Signing keys and secrets - never commit these 
 fdroid/keystore.p12
 fdroid/keystore.jks
 fdroid/*.p12
