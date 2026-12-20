@@ -10,6 +10,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import generate_recipe
+
 token_page = "https://gitlab.com/-/user_settings/personal_access_tokens?state=active&sort=expires_asc"
 source_repo = "https://github.com/mounsokdara/video-player"
 recipe_path = "metadata/com.mounsokdara.video_player.yml"
@@ -174,20 +177,27 @@ def verify_build(version_name, build_number, commit, workdir):
 
 
 def update_recipe(version_name, build_number, commit):
-    with open(local_path) as handle:
-        recipe = handle.read()
-    old_code = int(re.search(r"^CurrentVersionCode: (\d+)$", recipe, re.M)[1])
+    """Generate the whole recipe from the release instead of editing a hand-written file.
+    Only the signing key and NDK are carried over from the previous recipe."""
+    old_code, key, ndk = 0, generate_recipe.default_signing_key, generate_recipe.default_ndk
+    if os.path.exists(local_path):
+        with open(local_path) as handle:
+            old = handle.read()
+        found = re.search(r"^CurrentVersionCode: (\d+)$", old, re.M)
+        old_code = int(found[1]) if found else 0
+        found = re.search(r"^AllowedAPKSigningKeys:\s*(\S+)$", old, re.M)
+        key = found[1] if found else key
+        found = re.search(r"^    ndk: (\S+)$", old, re.M)
+        ndk = found[1] if found else ndk
     new_code = build_number * 10 + 3
     if new_code < old_code:
         fail(f"versionCode would go down from {old_code} to {new_code}")
-    recipe = re.sub(r"(- versionName: )\S+", lambda m: m[1] + version_name, recipe)
-    recipe = re.sub(r"(\n    versionCode: )(\d+)", lambda m: m[1] + str(build_number * 10 + int(m[2]) % 10), recipe)
-    recipe = re.sub(r"(\n    commit: )\S+", lambda m: m[1] + commit, recipe)
-    recipe = re.sub(r"(?m)^(CurrentVersion: ).*$", lambda m: m[1] + version_name, recipe)
-    recipe = re.sub(r"(?m)^(CurrentVersionCode: ).*$", lambda m: m[1] + str(new_code), recipe)
+    recipe = generate_recipe.render(version_name, build_number, commit, key, ndk)
+    validate_recipe_yaml(recipe)
+    os.makedirs(os.path.dirname(local_path), exist_ok=True)
     with open(local_path, "w") as handle:
         handle.write(recipe)
-    log(f"Recipe updated, versionCode {old_code} to {new_code}")
+    log(f"Recipe generated for {version_name}, versionCode {old_code} to {new_code}, commit {commit}")
     return recipe
 
 

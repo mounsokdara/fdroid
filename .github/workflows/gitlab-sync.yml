@@ -9,6 +9,7 @@ on:
     paths:
       - fdroid/metadata/com.mounsokdara.video_player.yml
       - scripts/sync_gitlab.py
+      - scripts/generate_recipe.py
       - .github/workflows/gitlab-sync.yml
   schedule:
     - cron: "30 3 * * *"
