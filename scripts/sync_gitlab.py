@@ -184,9 +184,13 @@ def head_commit():
 
 
 def push_recipe(recipe, version_name, branch="master", message=None, start_branch=None):
-    file_url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={branch}"
+    # When creating a brand-new branch, the file we're about to touch already
+    # exists on start_branch (that's what the new branch is forked from), so
+    # existence must be checked there, not on the not-yet-created branch name.
+    check_ref = start_branch or branch
+    file_url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref={check_ref}"
     remote = gitlab(file_url, allow_missing=True)
-    if remote is not None and remote.decode() == recipe:
+    if not start_branch and remote is not None and remote.decode() == recipe:
         log(f"GitLab {branch} already up to date")
         return json.loads(gitlab(f"{project_url}/repository/commits/{branch}"))["id"]
     action = {"action": "create" if remote is None else "update", "file_path": recipe_path, "content": recipe}
