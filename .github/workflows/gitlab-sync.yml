@@ -67,6 +67,23 @@ jobs:
           gitlab_commit: ${{ needs.verify.outputs.gitlab_commit }}
         run: python3 -u scripts/sync_gitlab.py follow
 
+  # Always remove the throwaway verify branch, whether the test build
+  # passed or failed, so it never lingers on GitLab.
+  cleanup-verify-branch:
+    needs: [verify, test-pipeline]
+    if: always() && needs.verify.outputs.verify_branch != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Delete verify branch on GitLab
+        env:
+          gitlab_token: ${{ secrets.gitlab_token }}
+          verify_branch: ${{ needs.verify.outputs.verify_branch }}
+        run: python3 -u scripts/sync_gitlab.py cleanup
+
   # Step 4: only if the test branch's build passed, apply the same
   # (verified, corrected) recipe to master for real and watch that build too.
   apply:
@@ -88,7 +105,6 @@ jobs:
         id: apply
         env:
           gitlab_token: ${{ secrets.gitlab_token }}
-          verify_branch: ${{ needs.verify.outputs.verify_branch }}
         run: python3 -u scripts/sync_gitlab.py apply
       - name: Save updated recipe in this repo too
         run: |

@@ -314,15 +314,21 @@ def main():
             handle.write(verified_recipe)
         return
 
+    if mode == "cleanup":
+        branch = os.environ.get("verify_branch", "")
+        if branch:
+            delete_branch(branch)
+        else:
+            log("no verify_branch to clean up")
+        return
+
     if mode == "apply":
         verified_path = "/tmp/verified_recipe.yml"
         if os.path.exists(verified_path):
             with open(verified_path) as handle:
                 recipe = handle.read()
-        branch = os.environ.get("verify_branch")
         commit_id = push_recipe(recipe, release_name)  # real push, to master
-        if branch:
-            delete_branch(branch)
+        # branch cleanup now handled by the dedicated cleanup-verify-branch job
         write_output(gitlab_commit=commit_id)
         return
 
