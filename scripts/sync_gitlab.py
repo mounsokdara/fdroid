@@ -118,10 +118,20 @@ def deepscan_download(url, workdir, attempts=5):
 def signing_fingerprint(apk_path):
     """SHA-256 of the signing certificate, the same value F-Droid's
     AllowedAPKSigningKeys expects (lowercase hex, no colons)."""
-    out = subprocess.check_output(["apksigner", "verify", "--print-certs", apk_path], text=True)
-    match = re.search(r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)", out)
+    result = subprocess.run(
+        ["apksigner", "verify", "--print-certs", apk_path], capture_output=True, text=True
+    )
+    out = (result.stdout or "") + "\n" + (result.stderr or "")
+    print("::group::apksigner --print-certs output")
+    print(out)
+    print("::endgroup::")
+    if result.returncode != 0:
+        fail(f"apksigner verify exited {result.returncode} on {apk_path}; see the output above")
+    # Match the *certificate* digest line specifically, not "public key" digest,
+    # loosely enough to survive wording/hyphen differences across build-tools versions.
+    match = re.search(r"(?im)^.*certificate\s+sha-?256\s+digest:\s*([0-9a-f]+)\s*$", out)
     if not match:
-        fail(f"apksigner did not report a SHA-256 cert digest for {apk_path}")
+        fail(f"no certificate SHA-256 digest line found for {apk_path}; see the output above")
     return match[1].lower()
 
 
