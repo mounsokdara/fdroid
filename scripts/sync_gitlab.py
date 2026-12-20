@@ -301,8 +301,10 @@ def main():
         import tempfile
         with tempfile.TemporaryDirectory() as workdir:
             verified_recipe, key_changed = verify_build(release_name, release_build, release_commit, workdir)
-        branch = f"verify-{release_name}-{release_build}"
-        delete_branch(branch)  # clear any leftover branch from a prior, non-completed run
+        import uuid
+        random_suffix = uuid.uuid4().hex[:8]
+        branch = f"verify-{release_name}-{release_build}-{random_suffix}"
+        delete_branch(branch)  # defensive; a fresh random suffix should never collide
         commit_id = push_recipe(
             verified_recipe, release_name, branch=branch,
             message=f"[test] Update Video Player to {release_name}", start_branch="master",
