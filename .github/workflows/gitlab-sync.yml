@@ -1,15 +1,22 @@
 name: Sync recipe to GitLab
 
 on:
-  workflow_run:
-    workflows: ["Generate F-Droid repo"]
-    types: [completed]
+  repository_dispatch:
+    types: [app-sync]
   workflow_dispatch:
     inputs:
       accept_new_signing_key:
         description: "Allow a signing key that differs from the current recipe (only after a real key rotation)"
         type: boolean
         default: false
+  push:
+    branches: [main]
+    paths:
+      - scripts/sync_gitlab.py
+      - scripts/generate_recipe.py
+      - .github/workflows/gitlab-sync.yml
+  schedule:
+    - cron: "30 3 * * *"
 
 permissions:
   contents: write
@@ -23,7 +30,6 @@ jobs:
   # (deepscan), check AllowedAPKSigningKeys against the real cert, correct
   # whichever is wrong, and push the result to a throwaway GitLab branch.
   verify:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
