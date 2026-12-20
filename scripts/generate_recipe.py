@@ -157,17 +157,39 @@ def release_info(tag=""):
     return version_name, int(build_number), commit
 
 
-def check_key_change(new_key, previous_recipe, accept):
-    """Refuse a signing key that differs from the previous recipe's, unless accepted."""
+def previous_release_key(workdir, current_tag=""):
+    """Signing key of the release before the current one (the trust anchor: users can only
+    upgrade if the new release is signed by the same key). None if there is no earlier release."""
+    import os
+    for release in github_json("https://api.github.com/repos/mounsokdara/video-player/releases?per_page=15"):
+        if release["tag_name"] == current_tag or release.get("draft") or release.get("prerelease"):
+            continue
+        assets = [a for a in release["assets"] if a["name"].endswith("_b-F-Droid.apk")] or \
+                 [a for a in release["assets"] if a["name"].endswith(".apk")]
+        if not assets:
+            continue
+        path = os.path.join(workdir, "previous-release.apk")
+        urllib.request.urlretrieve(assets[0]["browser_download_url"], path)
+        return release["tag_name"], signing_fingerprint(path)
+    return None
+
+
+def check_key_change(new_key, previous_recipe, accept, release_key=None):
+    """Refuse a signing key that breaks continuity, unless explicitly accepted.
+
+    The reference is the previous release's key when there is one (a stale or wrong key in the
+    old recipe must not block, or be trusted); otherwise the previous recipe's key.
+    Returns True when the new key differs from the previous recipe's key (recipe gets corrected)."""
     found = re.search(r"^AllowedAPKSigningKeys:\s*(\S+)\s*$", previous_recipe or "", re.M)
-    previous = found[1].strip("'\"").lower() if found else None
-    if previous and previous != new_key and not accept:
+    recipe_key = found[1].strip("'\"").lower() if found else None
+    reference = release_key or recipe_key
+    if reference and reference != new_key and not accept:
         raise RuntimeError(
-            f"The release is signed with a different key than the current recipe allows.\n"
-            f"  recipe : {previous}\n  release: {new_key}\n"
+            "The release is signed with a different key than the previous "
+            + ("release" if release_key else "recipe") + f".\n  previous: {reference}\n  release : {new_key}\n"
             "If you really rotated the signing key, run again with accept_new_signing_key / --accept-key-change."
         )
-    return previous is not None and previous != new_key
+    return recipe_key is not None and recipe_key != new_key
 
 
 def main():
@@ -181,7 +203,12 @@ def main():
     previous = open(args.previous).read() if args.previous else ""
     version_name, build_number, commit = release_info(args.tag)
     key = signing_fingerprint(args.apk)
-    check_key_change(key, previous, args.accept_key_change)
+    import tempfile
+    with tempfile.TemporaryDirectory() as workdir:
+        earlier = previous_release_key(workdir, "v" + version_name)
+    if earlier:
+        print(f"previous release {earlier[0]} is signed with {earlier[1]}", file=sys.stderr)
+    check_key_change(key, previous, args.accept_key_change, earlier[1] if earlier else None)
     ndk = (re.search(r"^    ndk: (\S+)$", previous, re.M) or [None, default_ndk])[1]
     text = render(version_name, build_number, commit, key, ndk)
     if args.out:

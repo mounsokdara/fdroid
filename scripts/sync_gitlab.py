@@ -161,10 +161,19 @@ def build_recipe(version_name, build_number, commit, workdir):
     log(f"All {len(keys)} APKs are signed with {key}")
 
     previous = master_recipe()
+    earlier = generate_recipe.previous_release_key(workdir, f"v{version_name}")
+    if earlier:
+        log(f"Previous release {earlier[0]} is signed with {earlier[1]}")
+    else:
+        log("No earlier release to compare the signing key with; trusting the recipe on GitLab", "warning")
     try:
-        key_changed = generate_recipe.check_key_change(key, previous, os.environ.get("accept_key_change") == "true")
+        key_changed = generate_recipe.check_key_change(
+            key, previous, os.environ.get("accept_key_change") == "true", earlier[1] if earlier else None
+        )
     except RuntimeError as error:
         fail(str(error))
+    if key_changed:
+        log("The recipe on GitLab had a different key; it is corrected to the one the releases are signed with", "warning")
     old_code = int((re.search(r"^CurrentVersionCode: (\d+)$", previous, re.M) or [0, 0])[1])
     ndk = (re.search(r"^    ndk: (\S+)$", previous, re.M) or [None, generate_recipe.default_ndk])[1]
     new_code = build_number * 10 + 3
