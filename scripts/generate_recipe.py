@@ -1,12 +1,20 @@
 """Builds the complete F-Droid recipe for com.mounsokdara.video_player.
 
 The recipe is generated from the release (versionName, build number, commit)
-so nobody has to hand-write or hand-edit it. Run it directly to print one:
-    python3 scripts/generate_recipe.py 1.0.7 16 <commit> [signing_key] [ndk]
-"""
-import sys
+so nobody has to hand-write or hand-edit it. The AllowedAPKSigningKeys value is never typed in: it is read from the signed
+release APK itself (see signing_fingerprint), and a change from the previous
+recipe's key is refused unless explicitly accepted.
 
-default_signing_key = "fd5c65cc4aba8e32aea3182b5ab8ebc4c0b52e9f0861a8dfca721d02c71b7db6"
+    python3 scripts/generate_recipe.py --apk release.apk [--previous recipe.yml]
+        [--tag v1.0.7] [--accept-key-change] [--out recipe.yml]
+"""
+import argparse
+import re
+import subprocess
+import sys
+import urllib.request
+
+source_repo = "https://github.com/mounsokdara/video-player"
 default_ndk = "28.2.13676358"
 
 # (suffix digit of versionCode, gradle abi, release asset arch, ffmpeg abi, flutter target platform)
@@ -83,7 +91,9 @@ CurrentVersionCode: {current_code}
 """
 
 
-def render(version_name, build_number, commit, signing_key=default_signing_key, ndk=default_ndk):
+def render(version_name, build_number, commit, signing_key, ndk=default_ndk):
+    if not re.fullmatch(r"[0-9a-f]{64}", signing_key or ""):
+        raise ValueError(f"signing key must be a 64-character lowercase hex SHA-256, got {signing_key!r}")
     builds = "".join(
         build_block.format(
             version_name=version_name, version_code=build_number * 10 + digit, commit=commit,
@@ -97,10 +107,93 @@ def render(version_name, build_number, commit, signing_key=default_signing_key, 
     return header + builds + tail
 
 
+def signing_fingerprint(apk_path):
+    """SHA-256 of the APK's signing certificate (what AllowedAPKSigningKeys expects)."""
+    result = subprocess.run(["apksigner", "verify", "--print-certs", apk_path], capture_output=True, text=True)
+    out = (result.stdout or "") + "\n" + (result.stderr or "")
+    if result.returncode != 0:
+        raise RuntimeError(f"apksigner verify failed on {apk_path}:\n{out}")
+    found = re.search(r"(?im)^.*certificate\s+sha-?256\s+digest:\s*([0-9a-f]+)\s*$", out)
+    if not found:
+        raise RuntimeError(f"no certificate SHA-256 digest found for {apk_path}:\n{out}")
+    return found[1].lower()
+
+
+def github_json(url):
+    import json
+    import os
+    headers = {"Accept": "application/vnd.github+json"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+        return json.loads(response.read())
+
+
+def release_info(tag=""):
+    """(versionName, build number, commit) of a release.
+
+    The commit is the one the release assets were built from (the release's
+    target_commitish), not what the git tag points at: a release that was
+    re-published from a newer commit keeps its old tag, and F-Droid must build
+    the commit that produced the signed APKs it compares against."""
+    api = "https://api.github.com/repos/mounsokdara/video-player/releases/"
+    release = github_json(api + (f"tags/{tag}" if tag else "latest"))
+    tag = release["tag_name"]
+    if not re.fullmatch(r"v[0-9.]+", tag):
+        raise RuntimeError(f"Unexpected release tag {tag!r}")
+    commit = release.get("target_commitish", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        refs = subprocess.check_output(
+            ["git", "ls-remote", source_repo + ".git", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], text=True
+        ).split()
+        if not refs:
+            raise RuntimeError(f"Tag {tag} not found")
+        commit = refs[-2]
+    url = f"https://raw.githubusercontent.com/mounsokdara/video-player/{commit}/version.txt"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        version_name, build_number = response.read().decode().strip().split("+")
+    if tag != "v" + version_name:
+        raise RuntimeError(f"Tag {tag} does not match version.txt {version_name} at commit {commit}")
+    return version_name, int(build_number), commit
+
+
+def check_key_change(new_key, previous_recipe, accept):
+    """Refuse a signing key that differs from the previous recipe's, unless accepted."""
+    found = re.search(r"^AllowedAPKSigningKeys:\s*(\S+)\s*$", previous_recipe or "", re.M)
+    previous = found[1].strip("'\"").lower() if found else None
+    if previous and previous != new_key and not accept:
+        raise RuntimeError(
+            f"The release is signed with a different key than the current recipe allows.\n"
+            f"  recipe : {previous}\n  release: {new_key}\n"
+            "If you really rotated the signing key, run again with accept_new_signing_key / --accept-key-change."
+        )
+    return previous is not None and previous != new_key
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--apk", required=True, help="a signed release APK to read the signing key from")
+    parser.add_argument("--previous", help="previous recipe, used for the NDK and the key-change check")
+    parser.add_argument("--tag", default="")
+    parser.add_argument("--accept-key-change", action="store_true")
+    parser.add_argument("--out")
+    args = parser.parse_args()
+    previous = open(args.previous).read() if args.previous else ""
+    version_name, build_number, commit = release_info(args.tag)
+    key = signing_fingerprint(args.apk)
+    check_key_change(key, previous, args.accept_key_change)
+    ndk = (re.search(r"^    ndk: (\S+)$", previous, re.M) or [None, default_ndk])[1]
+    text = render(version_name, build_number, commit, key, ndk)
+    if args.out:
+        with open(args.out, "w") as handle:
+            handle.write(text)
+        print(f"wrote {args.out}: {version_name} build {build_number} commit {commit} key {key}")
+    else:
+        sys.stdout.write(text)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 4:
-        sys.exit(__doc__)
-    sys.stdout.write(render(
-        sys.argv[1], int(sys.argv[2]), sys.argv[3],
-        *(sys.argv[4:6] if len(sys.argv) > 4 else []),
-    ))
+    try:
+        main()
+    except Exception as error:
+        sys.exit(f"::error::{error}")

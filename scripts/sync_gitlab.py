@@ -65,25 +65,9 @@ def check_token():
 
 
 def latest_release():
-    tag = os.environ.get("release_tag", "")
-    if not tag:
-        with urllib.request.urlopen(source_repo + "/releases/latest", timeout=60) as response:
-            tag = response.geturl().rsplit("/", 1)[-1]
-    if not re.fullmatch(r"v[0-9.]+", tag):
-        fail(f"Unexpected release tag {tag!r}")
-    refs = subprocess.check_output(
-        ["git", "ls-remote", source_repo + ".git", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], text=True
-    ).split()
-    if not refs:
-        fail(f"Tag {tag} not found")
-    commit = refs[-2]
-    version_url = f"https://raw.githubusercontent.com/mounsokdara/video-player/{commit}/version.txt"
-    with urllib.request.urlopen(version_url, timeout=60) as response:
-        version_name, build_number = response.read().decode().strip().split("+")
-    if tag != "v" + version_name:
-        fail(f"Tag {tag} does not match version.txt {version_name}")
-    log(f"Latest release {tag}, versionName {version_name}, build {build_number}, commit {commit}")
-    return version_name, int(build_number), commit
+    version_name, build_number, commit = generate_recipe.release_info(os.environ.get("release_tag", ""))
+    log(f"Release v{version_name}, build {build_number}, built from commit {commit}")
+    return version_name, build_number, commit
 
 
 def validate_recipe_yaml(recipe):
@@ -150,14 +134,19 @@ def signing_fingerprint(apk_path):
     return match[1].lower()
 
 
-def verify_build(version_name, build_number, commit, workdir):
-    """Steps 1 and 2: catch a bad download, then confirm the signing key.
-    Returns (verified_recipe_text, changed: bool)."""
-    with open(local_path) as handle:
-        recipe = handle.read()
+def master_recipe():
+    url = f"{project_url}/repository/files/{urllib.parse.quote(recipe_path, safe='')}/raw?ref=master"
+    raw = gitlab(url, allow_missing=True)
+    return raw.decode() if raw else ""
+
+
+def build_recipe(version_name, build_number, commit, workdir):
+    """Generate the whole recipe from the release. Nothing is typed in by hand:
+    the signing key comes from the three signed F-Droid APKs (which must agree),
+    and a key that differs from the one on GitLab master is refused unless
+    accept_key_change=true. Returns (recipe_text, key_changed)."""
     arch_map = {"armeabi-v7a": "armeabi", "arm64-v8a": "arm64", "x86_64": "x86_64"}
-    changed = False
-    current_key = re.search(r"^AllowedAPKSigningKeys:\s*(\S+)$", recipe, re.M)[1]
+    keys = {}
     for abi, arch in arch_map.items():
         url = (
             f"https://github.com/mounsokdara/video-player/releases/download/"
@@ -165,40 +154,26 @@ def verify_build(version_name, build_number, commit, workdir):
         )
         digest, apk_path = deepscan_download(url, workdir)
         log(f"{abi}: verified sha512 {digest}")
-        fingerprint = signing_fingerprint(apk_path)
-        if fingerprint != current_key:
-            log(f"{abi}: AllowedAPKSigningKeys mismatch, {current_key} -> {fingerprint}", "warning")
-            recipe = re.sub(
-                r"(?m)^(AllowedAPKSigningKeys: ).*$", lambda m: m[1] + fingerprint, recipe
-            )
-            current_key = fingerprint
-            changed = True
-    return recipe, changed
+        keys[abi] = signing_fingerprint(apk_path)
+    if len(set(keys.values())) != 1:
+        fail(f"The release APKs are signed with different keys: {keys}")
+    key = next(iter(keys.values()))
+    log(f"All {len(keys)} APKs are signed with {key}")
 
-
-def update_recipe(version_name, build_number, commit):
-    """Generate the whole recipe from the release instead of editing a hand-written file.
-    Only the signing key and NDK are carried over from the previous recipe."""
-    old_code, key, ndk = 0, generate_recipe.default_signing_key, generate_recipe.default_ndk
-    if os.path.exists(local_path):
-        with open(local_path) as handle:
-            old = handle.read()
-        found = re.search(r"^CurrentVersionCode: (\d+)$", old, re.M)
-        old_code = int(found[1]) if found else 0
-        found = re.search(r"^AllowedAPKSigningKeys:\s*(\S+)$", old, re.M)
-        key = found[1] if found else key
-        found = re.search(r"^    ndk: (\S+)$", old, re.M)
-        ndk = found[1] if found else ndk
+    previous = master_recipe()
+    try:
+        key_changed = generate_recipe.check_key_change(key, previous, os.environ.get("accept_key_change") == "true")
+    except RuntimeError as error:
+        fail(str(error))
+    old_code = int((re.search(r"^CurrentVersionCode: (\d+)$", previous, re.M) or [0, 0])[1])
+    ndk = (re.search(r"^    ndk: (\S+)$", previous, re.M) or [None, generate_recipe.default_ndk])[1]
     new_code = build_number * 10 + 3
     if new_code < old_code:
         fail(f"versionCode would go down from {old_code} to {new_code}")
     recipe = generate_recipe.render(version_name, build_number, commit, key, ndk)
     validate_recipe_yaml(recipe)
-    os.makedirs(os.path.dirname(local_path), exist_ok=True)
-    with open(local_path, "w") as handle:
-        handle.write(recipe)
-    log(f"Recipe generated for {version_name}, versionCode {old_code} to {new_code}, commit {commit}")
-    return recipe
+    log(f"Recipe generated: {version_name}, versionCode {old_code} to {new_code}, commit {commit}, key changed: {key_changed}")
+    return recipe, key_changed
 
 
 def head_commit():
@@ -318,12 +293,11 @@ def main():
         return
 
     release_name, release_build, release_commit = latest_release()
-    recipe = update_recipe(release_name, release_build, release_commit)
 
     if mode == "verify":
         import tempfile
         with tempfile.TemporaryDirectory() as workdir:
-            verified_recipe, key_changed = verify_build(release_name, release_build, release_commit, workdir)
+            verified_recipe, key_changed = build_recipe(release_name, release_build, release_commit, workdir)
         import uuid
         random_suffix = uuid.uuid4().hex[:8]
         branch = f"verify-{release_name}-{release_build}-{random_suffix}"
@@ -350,12 +324,19 @@ def main():
         if os.path.exists(verified_path):
             with open(verified_path) as handle:
                 recipe = handle.read()
+        else:
+            import tempfile
+            with tempfile.TemporaryDirectory() as workdir:
+                recipe, _ = build_recipe(release_name, release_build, release_commit, workdir)
         commit_id = push_recipe(recipe, release_name)  # real push, to master
         # branch cleanup now handled by the dedicated cleanup-verify-branch job
         write_output(gitlab_commit=commit_id)
         return
 
     # apply-only: old one-shot behaviour, kept for manual/cron runs
+    import tempfile
+    with tempfile.TemporaryDirectory() as workdir:
+        recipe, _ = build_recipe(release_name, release_build, release_commit, workdir)
     commit_id = push_recipe(recipe, release_name)
     write_output(gitlab_commit=commit_id)
 

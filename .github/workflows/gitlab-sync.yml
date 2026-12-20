@@ -4,10 +4,14 @@ on:
   repository_dispatch:
     types: [app-released]
   workflow_dispatch:
+    inputs:
+      accept_new_signing_key:
+        description: "Allow a signing key that differs from the current recipe (only after a real key rotation)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
-      - fdroid/metadata/com.mounsokdara.video_player.yml
       - scripts/sync_gitlab.py
       - scripts/generate_recipe.py
       - .github/workflows/gitlab-sync.yml
@@ -47,6 +51,8 @@ jobs:
         env:
           gitlab_token: ${{ secrets.gitlab_token }}
           release_tag: ${{ github.event.client_payload.tag }}
+          accept_key_change: ${{ github.event.inputs.accept_new_signing_key }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 -u scripts/sync_gitlab.py verify
       - uses: actions/upload-artifact@v4
         with:
