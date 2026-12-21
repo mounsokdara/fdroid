@@ -9,6 +9,10 @@ on:
         description: "Allow a signing key that differs from the current recipe (only after a real key rotation)"
         type: boolean
         default: false
+      accept_version_downgrade:
+        description: "Allow the versionCode on GitLab to go down (only to remove a false release)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -52,6 +56,7 @@ jobs:
           gitlab_token: ${{ secrets.gitlab_token }}
           release_tag: ${{ github.event.client_payload.tag }}
           accept_key_change: ${{ github.event.inputs.accept_new_signing_key }}
+          accept_downgrade: ${{ github.event.inputs.accept_version_downgrade }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -u scripts/sync_gitlab.py verify
       - uses: actions/upload-artifact@v4

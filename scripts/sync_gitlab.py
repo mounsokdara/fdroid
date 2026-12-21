@@ -178,7 +178,9 @@ def build_recipe(version_name, build_number, commit, workdir):
     ndk = (re.search(r"^    ndk: (\S+)$", previous, re.M) or [None, generate_recipe.default_ndk])[1]
     new_code = build_number * 10 + 3
     if new_code < old_code:
-        fail(f"versionCode would go down from {old_code} to {new_code}")
+        if os.environ.get("accept_downgrade") != "true":
+            fail(f"versionCode would go down from {old_code} to {new_code}. If this release is the one you want, run this workflow by hand with accept_version_downgrade checked")
+        log(f"versionCode goes down from {old_code} to {new_code}, accepted by you", "warning")
     recipe = generate_recipe.render(version_name, build_number, commit, key, ndk)
     validate_recipe_yaml(recipe)
     log(f"Recipe generated: {version_name}, versionCode {old_code} to {new_code}, commit {commit}, key changed: {key_changed}")
