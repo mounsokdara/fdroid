@@ -247,26 +247,43 @@ def pipeline_jobs(pipeline_id):
     return json.loads(gitlab(f"{project_url}/pipelines/{pipeline_id}/jobs?per_page=100"))
 
 
-def show_trace(job):
-    raw = gitlab(f"{project_url}/jobs/{job['id']}/trace", allow_missing=True) or b""
-    lines = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", raw.decode(errors="replace")).splitlines()
-    print(f"::group::{job['name']} ({job['status']})")
+def job_log(job):
+    url = f"https://gitlab.com/mounsokdara/fdroid/-/jobs/{job['id']}/raw"
+    request = urllib.request.Request(url, headers={"PRIVATE-TOKEN": gitlab_token})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            data = response.read()
+        if b"<html" not in data[:500].lower():
+            return data
+        log(f"{url} returned a web page, using the API trace", "warning")
+    except urllib.error.URLError as error:
+        log(f"{url} not reachable ({error}), using the API trace", "warning")
+    return gitlab(f"{project_url}/jobs/{job['id']}/trace", allow_missing=True) or b""
+
+
+def stream_job(job, offsets, final):
+    data = job_log(job)
+    start = offsets.get(job["id"], 0)
+    end = len(data) if final else data.rfind(b"\n") + 1
+    if end <= start:
+        return []
+    offsets[job["id"]] = end
+    text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", data[start:end].decode(errors="replace"))
+    lines = text.splitlines()
     stop_token = os.urandom(16).hex()
     print(f"::stop-commands::{stop_token}")
-    print("\n".join(lines), flush=True)
-    print(f"::{stop_token}::")
-    print("::endgroup::", flush=True)
-    if job["status"] == "failed":
-        problems = [line for line in lines if re.search(r"ERROR|WARNING|differ|DOES NOT VERIFY", line)]
-        log(f"{job['name']} failed: {job['web_url']}", "error")
-        for line in problems[-8:]:
-            log(f"{job['name']}: {line[-300:]}", "error")
+    print("\n".join(f"[{job['name']}] {line}" for line in lines), flush=True)
+    print(f"::{stop_token}::", flush=True)
+    return lines
 
 
 def follow(commit_id):
     pipeline = find_pipeline(commit_id)
     log(f"Following {pipeline['web_url']}")
     seen = {}
+    offsets = {}
+    failed_lines = {}
+    streamed = ("running",) + finished
     deadline = time.time() + 80 * 60
     while True:
         status = json.loads(gitlab(f"{project_url}/pipelines/{pipeline['id']}"))["status"]
@@ -274,13 +291,22 @@ def follow(commit_id):
             if seen.get(job["id"]) != job["status"]:
                 seen[job["id"]] = job["status"]
                 log(f"Job {job['name']}: {job['status']}")
+            if job["status"] in streamed and job["status"] not in ("skipped", "manual"):
+                lines = stream_job(job, offsets, job["status"] in finished)
+                failed_lines.setdefault(job["id"], []).extend(lines)
         if status in finished:
             break
         if time.time() > deadline:
             fail(f"Pipeline still {status} after 80 minutes: {pipeline['web_url']}")
-        time.sleep(45)
+        time.sleep(30)
     for job in pipeline_jobs(pipeline["id"]):
-        show_trace(job)
+        if job["status"] not in ("skipped", "manual"):
+            failed_lines.setdefault(job["id"], []).extend(stream_job(job, offsets, True))
+        if job["status"] == "failed":
+            problems = [line for line in failed_lines.get(job["id"], []) if re.search(r"ERROR|WARNING|differ|DOES NOT VERIFY", line)]
+            log(f"{job['name']} failed: {job['web_url']}", "error")
+            for line in problems[-8:]:
+                log(f"{job['name']}: {line[-300:]}", "error")
     if status != "success":
         fail(f"GitLab pipeline {status}: {pipeline['web_url']}")
     log("GitLab pipeline passed", "notice")
