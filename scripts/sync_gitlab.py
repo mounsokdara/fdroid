@@ -247,22 +247,8 @@ def pipeline_jobs(pipeline_id):
     return json.loads(gitlab(f"{project_url}/pipelines/{pipeline_id}/jobs?per_page=100"))
 
 
-def job_log(job):
-    url = f"https://gitlab.com/mounsokdara/fdroid/-/jobs/{job['id']}/raw"
-    request = urllib.request.Request(url, headers={"PRIVATE-TOKEN": gitlab_token})
-    try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            data = response.read()
-        if b"<html" not in data[:500].lower():
-            return data
-        log(f"{url} returned a web page, using the API trace", "warning")
-    except urllib.error.URLError as error:
-        log(f"{url} not reachable ({error}), using the API trace", "warning")
-    return gitlab(f"{project_url}/jobs/{job['id']}/trace", allow_missing=True) or b""
-
-
 def show_trace(job):
-    raw = job_log(job)
+    raw = gitlab(f"{project_url}/jobs/{job['id']}/trace", allow_missing=True) or b""
     lines = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", raw.decode(errors="replace")).splitlines()
     print(f"::group::{job['name']} ({job['status']})")
     stop_token = os.urandom(16).hex()
@@ -281,7 +267,6 @@ def follow(commit_id):
     pipeline = find_pipeline(commit_id)
     log(f"Following {pipeline['web_url']}")
     seen = {}
-    shown = set()
     deadline = time.time() + 80 * 60
     while True:
         status = json.loads(gitlab(f"{project_url}/pipelines/{pipeline['id']}"))["status"]
@@ -289,17 +274,13 @@ def follow(commit_id):
             if seen.get(job["id"]) != job["status"]:
                 seen[job["id"]] = job["status"]
                 log(f"Job {job['name']}: {job['status']}")
-            if job["status"] in finished and job["id"] not in shown:
-                shown.add(job["id"])
-                show_trace(job)
         if status in finished:
             break
         if time.time() > deadline:
             fail(f"Pipeline still {status} after 80 minutes: {pipeline['web_url']}")
         time.sleep(45)
     for job in pipeline_jobs(pipeline["id"]):
-        if job["id"] not in shown:
-            show_trace(job)
+        show_trace(job)
     if status != "success":
         fail(f"GitLab pipeline {status}: {pipeline['web_url']}")
     log("GitLab pipeline passed", "notice")
