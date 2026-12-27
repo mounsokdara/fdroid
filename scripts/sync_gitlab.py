@@ -16,7 +16,6 @@ import generate_recipe
 token_page = "https://gitlab.com/-/user_settings/personal_access_tokens?state=active&sort=expires_asc"
 source_repo = "https://github.com/mounsokdara/video-player"
 recipe_path = "metadata/com.mounsokdara.video_player.yml"
-local_path = "fdroid/" + recipe_path
 project_url = "https://gitlab.com/api/v4/projects/mounsokdara%2Ffdroid"
 gitlab_token = os.environ.get("gitlab_token", "")
 
@@ -102,7 +101,7 @@ def deepscan_download(url, workdir, attempts=5):
     This catches a corrupted or in-flight-tampered transfer; there is no second
     independent source to compare against, so agreement between repeated fresh
     downloads is the strongest signal available here."""
-    previous_hash, previous_path = None, None
+    previous_hash = None
     for attempt in range(1, attempts + 1):
         path = os.path.join(workdir, f"apk-{attempt}.apk")
         download(url, path)
@@ -110,7 +109,7 @@ def deepscan_download(url, workdir, attempts=5):
         log(f"download {attempt}: sha512 {digest[:16]}...")
         if digest == previous_hash:
             return digest, path
-        previous_hash, previous_path = digest, path
+        previous_hash = digest
     fail(f"SHA-512 did not stabilize after {attempts} downloads of {url}")
 
 
