@@ -60,6 +60,7 @@ build_block = """  - versionName: {version_name}
       - sed -i -e '/maven {{$/,/^        }}$/d' android/build.gradle.kts
       - sed -i -e '/download\\.flutter\\.io/,+2d' android/settings.gradle.kts
       - export PUB_CACHE=$(pwd)/.pub-cache
+      - bash scripts/gen-assets.sh
       - $$flutter$$/bin/flutter config --no-analytics
       - $$flutter$$/bin/flutter pub get --enforce-lockfile
     scandelete:
@@ -105,6 +106,29 @@ def render(version_name, build_number, commit, signing_key, ndk=default_ndk):
         signing_key=signing_key, version_name=version_name, current_code=build_number * 10 + abis[-1][0],
     )
     return header + builds + tail
+
+
+def missing_ci_scripts(workflow, recipe):
+    """Build scripts the release CI's F-Droid job runs that the recipe does not.
+
+    A missing one means F-Droid builds a different APK than the released one. Signing is
+    left out: F-Droid copies the signature from the released APK."""
+    job = re.search(r"(?ms)^  build-fdroid:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow)
+    if not job:
+        raise RuntimeError("build-fdroid job not found in the release workflow")
+    ran = set(re.findall(r"\bbash (scripts/[\w.-]+)", job[1])) - {"scripts/sign-apk.sh"}
+    return sorted(script for script in ran if f"bash {script}" not in recipe)
+
+
+def check_ci_steps(recipe, commit):
+    url = f"https://raw.githubusercontent.com/mounsokdara/video-player/{commit}/.github/workflows/build-apk.yml"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        missing = missing_ci_scripts(response.read().decode(), recipe)
+    if missing:
+        raise RuntimeError(
+            "The release CI runs build scripts the recipe does not: " + ", ".join(missing)
+            + ". Add them to build_block in scripts/generate_recipe.py."
+        )
 
 
 def signing_fingerprint(apk_path):
@@ -211,6 +235,7 @@ def main():
     check_key_change(key, previous, args.accept_key_change, earlier[1] if earlier else None)
     ndk = (re.search(r"^    ndk: (\S+)$", previous, re.M) or [None, default_ndk])[1]
     text = render(version_name, build_number, commit, key, ndk)
+    check_ci_steps(text, commit)
     if args.out:
         with open(args.out, "w") as handle:
             handle.write(text)
