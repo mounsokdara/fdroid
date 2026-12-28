@@ -14,7 +14,7 @@ Repo: https://github.com/mounsokdara/video-player.git
 Builds:
   - versionName: 1.0.7
     versionCode: 161
-    commit: b78736b89044319d7328de0bb169c4d4ba827fe9
+    commit: 968ea5f7496afd25c6f9187602e4c9a6a2885344
     sudo:
       - apt-get update
       - apt-get install -y make gcc libc6-dev
@@ -50,7 +50,7 @@ Builds:
 
   - versionName: 1.0.7
     versionCode: 162
-    commit: b78736b89044319d7328de0bb169c4d4ba827fe9
+    commit: 968ea5f7496afd25c6f9187602e4c9a6a2885344
     sudo:
       - apt-get update
       - apt-get install -y make gcc libc6-dev
@@ -86,7 +86,7 @@ Builds:
 
   - versionName: 1.0.7
     versionCode: 163
-    commit: b78736b89044319d7328de0bb169c4d4ba827fe9
+    commit: 968ea5f7496afd25c6f9187602e4c9a6a2885344
     sudo:
       - apt-get update
       - apt-get install -y make gcc libc6-dev
