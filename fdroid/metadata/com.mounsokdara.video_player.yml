@@ -32,6 +32,7 @@ Builds:
       - sed -i -e '/maven {$/,/^        }$/d' android/build.gradle.kts
       - sed -i -e '/download\.flutter\.io/,+2d' android/settings.gradle.kts
       - export PUB_CACHE=$(pwd)/.pub-cache
+      - bash scripts/gen-assets.sh
       - $$flutter$$/bin/flutter config --no-analytics
       - $$flutter$$/bin/flutter pub get --enforce-lockfile
     scandelete:
@@ -67,6 +68,7 @@ Builds:
       - sed -i -e '/maven {$/,/^        }$/d' android/build.gradle.kts
       - sed -i -e '/download\.flutter\.io/,+2d' android/settings.gradle.kts
       - export PUB_CACHE=$(pwd)/.pub-cache
+      - bash scripts/gen-assets.sh
       - $$flutter$$/bin/flutter config --no-analytics
       - $$flutter$$/bin/flutter pub get --enforce-lockfile
     scandelete:
@@ -102,6 +104,7 @@ Builds:
       - sed -i -e '/maven {$/,/^        }$/d' android/build.gradle.kts
       - sed -i -e '/download\.flutter\.io/,+2d' android/settings.gradle.kts
       - export PUB_CACHE=$(pwd)/.pub-cache
+      - bash scripts/gen-assets.sh
       - $$flutter$$/bin/flutter config --no-analytics
       - $$flutter$$/bin/flutter pub get --enforce-lockfile
     scandelete:
